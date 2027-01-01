@@ -1,0 +1,20 @@
+[package]
+name = "aitranscriber"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = "0.21"
+libc = "0.2"
+tinyasr = { path = "../third_party/tinyasr" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+# Unwinding stays on: a panic is caught at the JNI boundary and becomes a Java exception.

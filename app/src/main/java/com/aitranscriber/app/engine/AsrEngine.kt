@@ -1,0 +1,104 @@
+package com.aitranscriber.app.engine
+
+import android.content.Context
+import com.aitranscriber.app.audio.AudioFileDecoder
+import com.aitranscriber.app.audio.SAMPLE_RATE
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.util.concurrent.Executors
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * Speech recognition. One recognition runs at a time, on one dedicated thread (which the native side pins to the
+ * phone's fastest cores). One model stays loaded, about 120 MB, until another language needs a different one.
+ */
+class AsrEngine(private val context: Context) {
+    private val thread = Executors.newSingleThreadExecutor { Thread(it, "asr-engine") }.asCoroutineDispatcher()
+    private val turn = Mutex()
+    private var modelFile: String? = null
+    private var models = 0L
+
+    /** Recognizes [audio] as it arrives, until the channel closes. */
+    suspend fun live(
+        language: Language,
+        audio: ReceiveChannel<FloatArray>,
+        onReady: () -> Unit,
+        onEvents: (List<LiveEvent>) -> Unit,
+    ) = exclusive(language) { models ->
+        val session = NativeAsr.liveNew(models, language.code)
+        try {
+            onReady()
+            for (chunk in audio) onEvents(parseEvents(NativeAsr.livePush(session, chunk, chunk.size)))
+            onEvents(parseEvents(NativeAsr.liveFinish(session)))
+        } finally {
+            NativeAsr.liveFree(session)
+        }
+    }
+
+    /**
+     * Recognizes a recording from [from] seconds on. Audio is decoded and dropped as it goes, so memory use does not
+     * depend on the length. Word times count from the start of the recording. Returns the recording's length in seconds.
+     */
+    suspend fun file(
+        language: Language,
+        decoder: AudioFileDecoder,
+        from: Double,
+        onWords: (List<Word>) -> Unit,
+        onPosition: (Double) -> Unit,
+    ): Double = exclusive(language) { models ->
+        val file = NativeAsr.fileNew(models, language.code)
+        suspend fun drain() {
+            while (true) {
+                coroutineContext.ensureActive()
+                val words = parseWords(NativeAsr.fileNext(file) ?: break)
+                onWords(words.map { it.copy(start = it.start + from, end = it.end + from) })
+                onPosition(from + NativeAsr.filePosition(file))
+            }
+        }
+        try {
+            var skip = (from * SAMPLE_RATE).toLong()
+            var length = 0L
+            while (true) {
+                coroutineContext.ensureActive()
+                val block = decoder.read() ?: break
+                length += block.size
+                val dropped = minOf(skip, block.size.toLong()).toInt()
+                skip -= dropped
+                if (dropped == block.size) continue
+                val rest = if (dropped == 0) block else block.copyOfRange(dropped, block.size)
+                NativeAsr.filePush(file, rest, rest.size)
+                drain()
+            }
+            NativeAsr.fileFinish(file)
+            drain()
+            length.toDouble() / SAMPLE_RATE
+        } finally {
+            NativeAsr.fileFree(file)
+        }
+    }
+
+    private suspend fun <T> exclusive(language: Language, body: suspend (Long) -> T): T = turn.withLock {
+        withContext(thread) { body(load(language.modelFile)) }
+    }
+
+    private fun load(name: String): Long {
+        if (modelFile == name) return models
+        NativeAsr.free(models)
+        models = 0
+        modelFile = null
+        models = NativeAsr.load(map(name), map("silero_vad.onnx"), map("tinypar.tpar"))
+        modelFile = name
+        return models
+    }
+
+    /** The model file mapped from the APK itself; the engine copies what it needs while loading. */
+    private fun map(name: String): ByteBuffer = context.assets.openFd("models/$name").use { fd ->
+        fd.createInputStream().channel.use { it.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.length) }
+    }
+}
