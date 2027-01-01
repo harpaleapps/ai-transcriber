@@ -111,24 +111,39 @@ class TranscriptionTest {
         assertTrue(store.transcript(done).paragraphs.value.isEmpty())
     }
 
-    @Test
-    fun live() = runBlocking {
+    /** Plays the English clip at the pace of a microphone. */
+    private fun liveEnglish(): LiveController {
         val speech = samples(asset("en.m4a"))
-        val live = LiveController(context, engine, scope, { throw AssertionError(it) }, source = { running ->
+        return LiveController(context, engine, scope, { throw AssertionError(it) }, source = { running ->
             flow {
-                // as fast as a microphone: 0.1 s at a time
                 for (from in speech.indices step 1600) {
                     if (!running()) break
                     emit(speech.copyOfRange(from, minOf(from + 1600, speech.size)))
                     delay(100)
                 }
             }
-        })
-        live.start(Language.ENGLISH)
+        }).also { it.start(Language.ENGLISH) }
+    }
+
+    @Test
+    fun live() = runBlocking {
+        val live = liveEnglish()
         val partial = withTimeout(20_000) { live.state.first { "budget" in it.open + it.tail } }
         assertEquals("text shows while the speaker is talking", LivePhase.LISTENING, partial.phase)
         withTimeout(40_000) { live.state.first { it.phase == LivePhase.IDLE } }
         assertContains(live.transcript().paragraphs.value.plainText(), "Good morning", "budget", "Tuesday", "questions")
+    }
+
+    @Test
+    fun clearingWhileListeningKeepsOnlyWhatFollows() = runBlocking {
+        val live = liveEnglish()
+        withTimeout(20_000) { live.state.first { "budget" in it.open + it.tail } }
+        live.clear()
+        assertTrue(live.transcript().paragraphs.value.isEmpty())
+        withTimeout(40_000) { live.state.first { it.phase == LivePhase.IDLE } }
+        val text = live.transcript().paragraphs.value.plainText()
+        assertContains(text, "windows", "Tuesday", "questions")
+        for (gone in listOf("morning", "budget")) assertTrue("\"$gone\" came back: $text", !text.contains(gone, ignoreCase = true))
     }
 
     /** Interrupted in the middle and picked up by a new store and queue, as after the app was killed. */

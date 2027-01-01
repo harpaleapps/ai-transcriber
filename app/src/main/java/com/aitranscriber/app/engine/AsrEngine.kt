@@ -24,18 +24,22 @@ class AsrEngine(private val context: Context) {
     private var modelFile: String? = null
     private var models = 0L
 
-    /** Recognizes [audio] as it arrives, until the channel closes. */
+    /** Recognizes [audio] as it arrives, until the channel closes. [onEvents] also gets the seconds heard so far. */
     suspend fun live(
         language: Language,
         audio: ReceiveChannel<FloatArray>,
         onReady: () -> Unit,
-        onEvents: (List<LiveEvent>) -> Unit,
+        onEvents: (List<LiveEvent>, Double) -> Unit,
     ) = exclusive(language) { models ->
         val session = NativeAsr.liveNew(models, language.code)
         try {
             onReady()
-            for (chunk in audio) onEvents(parseEvents(NativeAsr.livePush(session, chunk, chunk.size)))
-            onEvents(parseEvents(NativeAsr.liveFinish(session)))
+            var samples = 0L
+            for (chunk in audio) {
+                samples += chunk.size
+                onEvents(parseEvents(NativeAsr.livePush(session, chunk, chunk.size)), samples.toDouble() / SAMPLE_RATE)
+            }
+            onEvents(parseEvents(NativeAsr.liveFinish(session)), samples.toDouble() / SAMPLE_RATE)
         } finally {
             NativeAsr.liveFree(session)
         }

@@ -44,6 +44,23 @@ class LiveController(
     private val mutableState = MutableStateFlow(LiveState())
     private val mutableLevel = MutableStateFlow(0f)
     @Volatile private var running = false
+    private val lock = Any()
+    private var session: Session? = null
+
+    /** What is known about the words of the session under way. Guarded by [lock]. */
+    private class Session(var before: Int) {
+        var lastEnd = 0.0
+        var paragraphLength = 0
+
+        /** Seconds of audio the engine has heard. */
+        var heard = 0.0
+
+        /** What was said up to here (s) was cleared by the user and must not come back. */
+        var clearedTo = -1.0
+
+        // by the middle of the word: its times shift a little each time it is recognized again
+        fun kept(words: List<Word>) = words.filter { (it.start + it.end) / 2 > clearedTo }
+    }
 
     val state: StateFlow<LiveState> = mutableState
 
@@ -79,38 +96,62 @@ class LiveController(
         mutableState.update { if (it.phase == LivePhase.IDLE) it else it.copy(phase = LivePhase.FINISHING) }
     }
 
+    /** Deletes the text, also in the middle of a session, which then goes on with the words that follow. */
+    suspend fun clear() = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            log.clear()
+            session?.run {
+                before = 0
+                clearedTo = heard
+            }
+            mutableState.update { it.copy(open = "", tail = "") }
+        }
+    }
+
     private suspend fun listen(language: Language) = coroutineScope {
         // recording starts at once; the buffer holds what is said while the model loads or the engine is behind
         val audio = source { running }.onEach { mutableLevel.value = loudness(it) }.buffer(Channel.UNLIMITED).produceIn(this)
         val log = transcript()
-        val before = log.size
-        var lastEnd = 0.0
-        var paragraphLength = 0
-
-        fun laidOut(words: List<Word>): List<Segment> = words.toSegments().mapIndexed { i, segment ->
-            val breaks = segment.newParagraph || (i == 0 && log.size == before) ||
-                segment.start - lastEnd > PARAGRAPH_PAUSE || paragraphLength > PARAGRAPH_LENGTH
-            paragraphLength = if (breaks) segment.text.length else paragraphLength + segment.text.length
-            lastEnd = segment.end
-            segment.copy(newParagraph = breaks)
-        }
-
-        engine.live(
-            language, audio,
-            onReady = { mutableState.update { if (it.phase == LivePhase.LOADING) it.copy(phase = LivePhase.LISTENING) else it } },
-            onEvents = { events ->
-                for (event in events) when (event) {
-                    is LiveEvent.Commit -> {
-                        log.append(laidOut(event.words))
-                        mutableState.update { it.copy(open = "", tail = "") }
+        synchronized(lock) { session = Session(before = log.size) }
+        try {
+            engine.live(
+                language, audio,
+                onReady = { mutableState.update { if (it.phase == LivePhase.LOADING) it.copy(phase = LivePhase.LISTENING) else it } },
+                onEvents = { events, heard ->
+                    synchronized(lock) {
+                        session?.let {
+                            it.heard = heard
+                            events.forEach { event -> it.take(event, log) }
+                        }
                     }
-                    is LiveEvent.Replace -> log.replaceFrom(
-                        before, event.words.toSegments().mapIndexed { i, s -> if (i == 0) s.copy(newParagraph = true) else s },
-                    )
-                    is LiveEvent.Partial -> mutableState.update { it.copy(open = event.open.joined(), tail = event.tail.joined()) }
-                }
-            },
+                },
+            )
+        } finally {
+            synchronized(lock) { session = null }
+        }
+    }
+
+    private fun Session.take(event: LiveEvent, log: TranscriptLog) = when (event) {
+        is LiveEvent.Commit -> {
+            log.append(laidOut(kept(event.words), isFirst = log.size == before))
+            mutableState.update { it.copy(open = "", tail = "") }
+        }
+        is LiveEvent.Replace -> log.replaceFrom(
+            before, kept(event.words).toSegments().mapIndexed { i, s -> if (i == 0) s.copy(newParagraph = true) else s },
         )
+        is LiveEvent.Partial -> {
+            val open = kept(event.open).joined()
+            val tail = kept(event.tail).joined()
+            mutableState.update { it.copy(open = open, tail = tail) }
+        }
+    }
+
+    private fun Session.laidOut(words: List<Word>, isFirst: Boolean): List<Segment> = words.toSegments().mapIndexed { i, segment ->
+        val breaks = segment.newParagraph || (i == 0 && isFirst) ||
+            segment.start - lastEnd > PARAGRAPH_PAUSE || paragraphLength > PARAGRAPH_LENGTH
+        paragraphLength = if (breaks) segment.text.length else paragraphLength + segment.text.length
+        lastEnd = segment.end
+        segment.copy(newParagraph = breaks)
     }
 
     private fun loudness(samples: FloatArray): Float {

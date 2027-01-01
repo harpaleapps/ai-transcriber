@@ -136,13 +136,13 @@ fun RecordingsScreen(app: App, withMicrophone: (() -> Unit) -> Unit, onOpen: (St
             }
             CaptureButton(
                 active = active != null, enabled = live.phase == LivePhase.IDLE, level = { level },
-                label = if (active != null) "Stop recording" else "Start recording",
+                label = if (active != null) "Stop" else "Record",
                 onClick = { if (active != null) app.recorder.stop() else withMicrophone { app.recorder.start(language) } },
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 active?.let { "Recording ${clock(maxOf(0, now - it.since) / 1000.0)}" }
-                    ?: if (live.phase == LivePhase.IDLE) "Tap to record" else "Stop live text to record",
+                    ?: if (live.phase == LivePhase.IDLE) "Transcribed when you stop" else "Stop live text to record",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -203,7 +203,7 @@ fun RecordingScreen(app: App, recording: Recording, onBack: () -> Unit, modifier
             IconButton(onClick = { chooseLanguage = true }) { Icon(Icons.Default.Refresh, "Transcribe again") }
             IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, "Delete recording") }
         }
-        SelectionContainer(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f)) { SelectionContainer {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 item {
                     Text(recording.title, style = MaterialTheme.typography.headlineSmall)
@@ -218,7 +218,7 @@ fun RecordingScreen(app: App, recording: Recording, onBack: () -> Unit, modifier
                     Text(it.text, style = TranscriptStyle)
                 }
             }
-        }
+        } }
     }
 
     if (confirmDelete) ConfirmDialog(
