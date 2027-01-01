@@ -95,6 +95,14 @@ class TranscriptionTest {
         words.forEach { assertTrue("\"$it\" not in: $text", text.contains(it, ignoreCase = true)) }
 
     @Test fun english() = assertContains(transcribe(Language.ENGLISH, "en.m4a"), "budget", "library", "Tuesday", "questions")
+    /** MP3 has a faster way through the decoder. It must lose nothing: both files hold the same clip. */
+    @Test
+    fun mp3() {
+        val expected = samples(asset("en.m4a")).size / SAMPLE_RATE.toDouble()
+        assertEquals(expected, samples(asset("en.mp3")).size / SAMPLE_RATE.toDouble(), 0.1)
+        assertContains(transcribe(Language.ENGLISH, "en.mp3"), "budget", "library", "Tuesday", "questions")
+    }
+
     @Test fun hindi() = assertContains(transcribe(Language.HINDI, "hi.m4a"), "नमस्ते", "मौसम", "बाज़ार")
     @Test fun marathi() = assertContains(transcribe(Language.MARATHI, "mr.m4a"), "सुनील", "पुण्यात", "राहतो")
     @Test fun gujarati() = assertContains(transcribe(Language.GUJARATI, "gu.m4a"), "નામ", "રમેશ", "વરસાદ")

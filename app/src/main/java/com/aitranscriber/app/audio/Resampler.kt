@@ -57,15 +57,35 @@ class Resampler(inputRate: Int) {
             val position = (produced + i) * down
             val first = (position / up - half + 1 - base).toInt()
             val filter = filters[(position % up).toInt()]
-            var sum = 0f
-            for (k in filter.indices) sum += buffer[first + k] * filter[k]
-            out[i] = sum
+            out[i] = dot(buffer, first, filter)
         }
         produced = last
         val keepFrom = (produced * down / up - half + 1 - base).toInt().coerceIn(0, buffer.size)
         buffer = buffer.copyOfRange(keepFrom, buffer.size)
         base += keepFrom
         return out
+    }
+
+    private fun dot(samples: FloatArray, from: Int, filter: FloatArray): Float {
+        // four sums side by side, which the processor can work on at the same time
+        var a = 0f
+        var b = 0f
+        var c = 0f
+        var d = 0f
+        var k = 0
+        val fours = filter.size and 3.inv()
+        while (k < fours) {
+            a += samples[from + k] * filter[k]
+            b += samples[from + k + 1] * filter[k + 1]
+            c += samples[from + k + 2] * filter[k + 2]
+            d += samples[from + k + 3] * filter[k + 3]
+            k += 4
+        }
+        while (k < filter.size) {
+            a += samples[from + k] * filter[k]
+            k++
+        }
+        return a + b + c + d
     }
 
     private companion object {

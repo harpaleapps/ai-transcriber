@@ -85,33 +85,67 @@ unsafe fn models(handle: jlong) -> Res<(Arc<Models>, &'static Models)> {
     Ok((models, forever))
 }
 
-/// Pins the calling thread to the fastest cores and returns how many there are (1 if unknown): tinyasr's steps wait
-/// for their slowest thread, so big and little cores should not be mixed.
+/// The engine's threads belong on the phone's fastest cores: tinyasr's steps wait for their slowest thread, so big and
+/// little cores should not be mixed.
 #[cfg(any(target_os = "android", target_os = "linux"))]
-fn pin_to_big_cores() -> usize {
-    let capacity: Vec<u32> = (0..)
-        .map_while(|n| std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{n}/cpu_capacity")).ok())
-        .map(|s| s.trim().parse().unwrap_or(0))
-        .collect();
-    let max = capacity.iter().copied().max().unwrap_or(0);
-    if max == 0 {
-        return 1;
+mod cores {
+    use std::fs::{read_dir, read_to_string};
+    use std::sync::OnceLock;
+
+    /// The fastest cores; empty if unknown.
+    fn big() -> &'static [usize] {
+        static BIG: OnceLock<Vec<usize>> = OnceLock::new();
+        BIG.get_or_init(|| {
+            let capacity: Vec<u32> = (0..)
+                .map_while(|n| read_to_string(format!("/sys/devices/system/cpu/cpu{n}/cpu_capacity")).ok())
+                .map(|s| s.trim().parse().unwrap_or(0))
+                .collect();
+            let max = capacity.iter().copied().max().unwrap_or(0);
+            (0..capacity.len()).filter(|&n| max > 0 && capacity[n] * 10 >= max * 9).collect()
+        })
     }
-    let big: Vec<usize> = (0..capacity.len()).filter(|&n| capacity[n] * 10 >= max * 9).collect();
-    // SAFETY: `set` is a plain bit set, and pid 0 is the calling thread.
-    unsafe {
-        let mut set: libc::cpu_set_t = std::mem::zeroed();
-        for &n in &big {
-            libc::CPU_SET(n, &mut set);
+
+    /// How many threads to use.
+    pub fn count() -> usize {
+        big().len().max(1)
+    }
+
+    /// Puts the calling thread and tinyasr's workers on the fastest cores. To be repeated: Android forgets it when the
+    /// app goes to the background and comes back. While Android keeps the app off those cores this does nothing.
+    pub fn pin() {
+        if big().is_empty() {
+            return;
         }
-        libc::sched_setaffinity(0, size_of::<libc::cpu_set_t>(), &set);
+        pin_thread(0);
+        for task in read_dir("/proc/self/task").into_iter().flatten().flatten() {
+            if read_to_string(task.path().join("comm")).is_ok_and(|name| name.trim() == "tinyasr") {
+                if let Some(id) = task.file_name().to_str().and_then(|id| id.parse().ok()) {
+                    pin_thread(id);
+                }
+            }
+        }
     }
-    big.len()
+
+    /// `id` 0 is the calling thread.
+    fn pin_thread(id: libc::pid_t) {
+        // SAFETY: `set` is a plain bit set that outlives the call.
+        unsafe {
+            let mut set: libc::cpu_set_t = std::mem::zeroed();
+            for &n in big() {
+                libc::CPU_SET(n, &mut set);
+            }
+            libc::sched_setaffinity(id, size_of::<libc::cpu_set_t>(), &set);
+        }
+    }
 }
 
 #[cfg(not(any(target_os = "android", target_os = "linux")))]
-fn pin_to_big_cores() -> usize {
-    1
+mod cores {
+    pub fn count() -> usize {
+        1
+    }
+
+    pub fn pin() {}
 }
 
 #[unsafe(no_mangle)]
@@ -126,7 +160,8 @@ pub extern "system" fn Java_com_aitranscriber_app_engine_NativeAsr_load(
         let mut models = Models::load(Files { asr: buffer(env, &asr)?, vad: buffer(env, &vad)? })?;
         models.set_para(Some(buffer(env, &paragraphs)?))?;
         // More than four threads gives nothing on phones and only heats them up.
-        models.set_threads(pin_to_big_cores().min(4));
+        models.set_threads(cores::count().min(4));
+        cores::pin();
         Ok(boxed(Arc::new(models)))
     })
 }
@@ -164,6 +199,7 @@ pub extern "system" fn Java_com_aitranscriber_app_engine_NativeAsr_livePush(
 ) -> jstring {
     guard(&mut env, null_mut(), |env| {
         let pcm = samples(env, &pcm, n)?;
+        cores::pin();
         let events = unsafe { borrow::<Live>(handle)? }.inner.push(&pcm);
         Ok(env.new_string(json::events(&events)).map_err(text)?.into_raw())
     })
@@ -214,6 +250,7 @@ pub extern "system" fn Java_com_aitranscriber_app_engine_NativeAsr_filePush(
 ) {
     guard(&mut env, (), |env| {
         let pcm = samples(env, &pcm, n)?;
+        cores::pin();
         unsafe { borrow::<File>(handle)? }.inner.push(&pcm);
         Ok(())
     })

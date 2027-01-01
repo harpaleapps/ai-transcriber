@@ -4,6 +4,7 @@ import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.os.Build
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -12,6 +13,8 @@ import java.nio.ByteOrder
 
 /** Reads any audio (or the sound of a video) the phone can play, as blocks of 16 kHz mono samples. */
 class AudioFileDecoder(file: File) : Closeable {
+    /** Android's own MP3 decoder takes many frames at a time; one by one, most of the time goes into the calls. */
+    private val batches: Boolean
     private val extractor = MediaExtractor()
     private val codec: MediaCodec
     private val info = MediaCodec.BufferInfo()
@@ -34,7 +37,10 @@ class AudioFileDecoder(file: File) : Closeable {
             extractor.selectTrack(track)
             format = extractor.getTrackFormat(track)
             duration = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) / 1e6 else null
-            opened = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+            val mime = format.getString(MediaFormat.KEY_MIME)!!
+            val mp3 = if (mime == MediaFormat.MIMETYPE_AUDIO_MPEG && Build.VERSION.SDK_INT >= 29) mp3Decoder() else null
+            batches = mp3 != null
+            opened = mp3 ?: MediaCodec.createDecoderByType(mime)
             opened.configure(format, null, null, 0)
             opened.start()
             codec = opened
@@ -48,7 +54,8 @@ class AudioFileDecoder(file: File) : Closeable {
     /** The next block (possibly empty), or null at the end. */
     fun read(): FloatArray? {
         while (!outputDone) {
-            if (!inputDone) feed()
+            // keep the codec supplied, but never wait for a free input while it has output to give
+            while (!inputDone && feed()) Unit
             val index = codec.dequeueOutputBuffer(info, TIMEOUT_US)
             if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) format = codec.outputFormat
             if (index < 0) continue
@@ -60,17 +67,25 @@ class AudioFileDecoder(file: File) : Closeable {
         return resampler?.flush().also { resampler = null }
     }
 
-    private fun feed() {
-        val index = codec.dequeueInputBuffer(TIMEOUT_US)
-        if (index < 0) return
-        val size = extractor.readSampleData(codec.getInputBuffer(index)!!, 0)
+    /** Hands the codec one more piece of the file, if it has room for it right now. */
+    private fun feed(): Boolean {
+        val index = codec.dequeueInputBuffer(0)
+        if (index < 0) return false
+        val buffer = codec.getInputBuffer(index)!!
+        val time = extractor.sampleTime
+        var size = extractor.readSampleData(buffer, 0)
         if (size < 0) {
             codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             inputDone = true
         } else {
-            codec.queueInputBuffer(index, 0, size, extractor.sampleTime, 0)
             extractor.advance()
+            while (batches && Build.VERSION.SDK_INT >= 29 && extractor.sampleSize in 1..(buffer.capacity() - size).toLong()) {
+                size += extractor.readSampleData(buffer, size)
+                extractor.advance()
+            }
+            codec.queueInputBuffer(index, 0, size, time, 0)
         }
+        return true
     }
 
     private fun resample(mono: FloatArray): FloatArray {
@@ -96,13 +111,13 @@ class AudioFileDecoder(file: File) : Closeable {
             else -> throw IOException("This audio format is not supported")
         }
         val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+        if (encoding == AudioFormat.ENCODING_PCM_16BIT) return mono16(data, channels)
         return FloatArray(data.remaining() / (width * channels)) { frame ->
             var sum = 0f
             for (channel in 0 until channels) {
                 val at = (frame * channels + channel) * width
                 sum += when (encoding) {
                     AudioFormat.ENCODING_PCM_8BIT -> ((data.get(at).toInt() and 0xff) - 128) / 128f
-                    AudioFormat.ENCODING_PCM_16BIT -> data.getShort(at) / 32768f
                     AudioFormat.ENCODING_PCM_24BIT_PACKED ->
                         ((data.get(at + 2).toInt() shl 16) or (data.getShort(at).toInt() and 0xffff)) / 8388608f
                     AudioFormat.ENCODING_PCM_32BIT -> data.getInt(at) / 2147483648f
@@ -113,12 +128,31 @@ class AudioFileDecoder(file: File) : Closeable {
         }
     }
 
+    /** What nearly every file decodes to, so it is worth copying the samples out in one go. */
+    private fun mono16(data: ByteBuffer, channels: Int): FloatArray {
+        val all = ShortArray(data.remaining() / 2)
+        data.asShortBuffer().get(all)
+        val scale = 1f / (32768f * channels)
+        var at = 0
+        return FloatArray(all.size / channels) {
+            var sum = 0
+            for (channel in 0 until channels) sum += all[at++]
+            sum * scale
+        }
+    }
+
     override fun close() {
         codec.release()
         extractor.release()
     }
 
     private companion object {
+        fun mp3Decoder(): MediaCodec? = try {
+            MediaCodec.createByCodecName("c2.android.mp3.decoder")
+        } catch (_: Exception) {
+            null // not on this phone
+        }
+
         const val TIMEOUT_US = 10_000L
     }
 }
