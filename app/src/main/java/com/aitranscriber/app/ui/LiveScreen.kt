@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -117,7 +117,16 @@ fun LiveScreen(app: App, withMicrophone: (() -> Unit) -> Unit, modifier: Modifie
                     Modifier.fillMaxSize(), list, PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    items(paragraphs) { Text(it.text, style = TranscriptStyle) }
+                    itemsIndexed(paragraphs) { index, paragraph ->
+                        Text(paragraph.text, style = TranscriptStyle)
+                        // only between sessions: the text is laid out once more when one ends
+                        if (idle) EditButton(paragraph.text) { new ->
+                            app.scope.launch {
+                                if (app.live.edit(index, paragraph.text, new)) app.learn(app.liveLanguage, paragraph.text, new)
+                                else app.say("The text has changed. Try again.")
+                            }
+                        }
+                    }
                     if (pending) item {
                         val faint = MaterialTheme.colorScheme.onSurfaceVariant
                         Text(
@@ -140,7 +149,7 @@ fun LiveScreen(app: App, withMicrophone: (() -> Unit) -> Unit, modifier: Modifie
                 enabled = state.phase != LivePhase.FINISHING && recording == null,
                 level = { app.live.level.collectAsStateWithLifecycle().value },
                 label = if (listening) "Stop" else "Start listening",
-                onClick = { if (listening) app.live.stop() else withMicrophone { app.live.start(language) } },
+                onClick = { if (listening) app.live.stop() else withMicrophone(app::startLive) },
             )
             Spacer(Modifier.height(4.dp))
             Text(

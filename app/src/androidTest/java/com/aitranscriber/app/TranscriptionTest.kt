@@ -80,12 +80,12 @@ class TranscriptionTest {
         }
     }
 
-    private fun transcribe(language: Language, asset: String): String = runBlocking {
+    private fun transcribe(language: Language, asset: String, words: List<String> = emptyList()): String = runBlocking {
         val store = RecordingStore(context)
         val recording = store.newRecording(asset, language, "m4a")
         asset(asset).copyTo(store.audioFile(recording))
         store.update(recording.id) { it.copy(status = Status.QUEUED) }
-        TranscriptionQueue(store, engine, scope, MutableStateFlow(false))
+        TranscriptionQueue(store, engine, scope, MutableStateFlow(false), { words })
         val done = withTimeout(60_000) { store.recordings.first { it.single().status != Status.QUEUED }.single() }
         assertEquals(done.error, Status.DONE, done.status)
         store.transcript(done).paragraphs.value.plainText()
@@ -109,6 +109,15 @@ class TranscriptionTest {
         val done = withTimeout(30_000) { store.recordings.first { it.single().status == Status.DONE }.single() }
         assertEquals(5.0, done.seconds!!, 0.05)
         assertTrue(store.transcript(done).paragraphs.value.isEmpty())
+    }
+
+    /** Names the models do not know; what they get wrong without the dictionary may change with other models. */
+    @Test
+    fun dictionaryWordsAreRecognized() {
+        val without = transcribe(Language.ENGLISH, "names.m4a")
+        for (name in listOf("Khyati", "Deshmukh")) assertTrue("$name needs no help: $without", name !in without)
+        folder.resolve("recordings").deleteRecursively()
+        assertContains(transcribe(Language.ENGLISH, "names.m4a", listOf("Khyati", "Deshmukh")), "Khyati", "Deshmukh", "before noon")
     }
 
     /** Plays the English clip at the pace of a microphone. */

@@ -14,6 +14,8 @@ object AppIcons {
     val Waveform by icon("M7,18h2L9,6L7,6v12zM11,22h2L13,2h-2v20zM3,14h2v-4L3,10v4zM15,18h2L17,6h-2v12zM19,10v4h2v-4h-2z")
     val Import by icon("M9,16h6v-6h4l-7,-7 -7,7h4zM5,18h14v2H5z")
 
+    val Book by icon("M18,2H6C4.9,2 4,2.9 4,4v16c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V4C20,2.9 19.1,2 18,2zM6,4h5v8l-2.5,-1.5L6,12V4z")
+
     private fun icon(path: String) = lazy {
         ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
             .addPath(addPathNodes(path), fill = SolidColor(Color.Black))

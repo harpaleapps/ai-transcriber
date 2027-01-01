@@ -38,6 +38,7 @@ class LiveController(
     private val engine: AsrEngine,
     private val scope: CoroutineScope,
     private val onError: (String) -> Unit,
+    private val words: (Language) -> List<String> = { emptyList() },
     private val source: (running: () -> Boolean) -> Flow<FloatArray> = ::microphone,
 ) {
     private val log by lazy { TranscriptLog(File(context.filesDir, "live.jsonl")) }
@@ -108,6 +109,11 @@ class LiveController(
         }
     }
 
+    /** See [TranscriptLog.edit]. Refused while listening, when the text is still being laid out. */
+    suspend fun edit(index: Int, old: String, new: String): Boolean = withContext(Dispatchers.IO) {
+        synchronized(lock) { session == null && log.edit(index, old, new) }
+    }
+
     private suspend fun listen(language: Language) = coroutineScope {
         // recording starts at once; the buffer holds what is said while the model loads or the engine is behind
         val audio = source { running }.onEach { mutableLevel.value = loudness(it) }.buffer(Channel.UNLIMITED).produceIn(this)
@@ -115,7 +121,7 @@ class LiveController(
         synchronized(lock) { session = Session(before = log.size) }
         try {
             engine.live(
-                language, audio,
+                language, words(language), audio,
                 onReady = { mutableState.update { if (it.phase == LivePhase.LOADING) it.copy(phase = LivePhase.LISTENING) else it } },
                 onEvents = { events, heard ->
                     synchronized(lock) {

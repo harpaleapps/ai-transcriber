@@ -58,6 +58,15 @@ unsafe fn borrow<'a, T>(handle: jlong) -> Res<&'a mut T> {
     unsafe { (handle as *mut T).as_mut() }.ok_or_else(|| "speech engine is closed".into())
 }
 
+/// How strongly the user's own words are favoured. Measured on names in four languages: tinyasr's default (1.3) misses
+/// some of them; from 3 up, words turn up that nobody said.
+const WORDS_SCORE: f32 = 2.0;
+
+/// The user's words, one to a line.
+fn phrases(words: &str) -> Vec<&str> {
+    words.lines().filter(|w| !w.trim().is_empty()).collect()
+}
+
 fn boxed<T>(value: T) -> jlong {
     Box::into_raw(Box::new(value)) as jlong
 }
@@ -133,11 +142,14 @@ pub extern "system" fn Java_com_aitranscriber_app_engine_NativeAsr_liveNew(
     _: JClass,
     handle: jlong,
     lang: JString,
+    words: JString,
 ) -> jlong {
     guard(&mut env, 0, |env| {
         let lang: String = env.get_string(&lang).map_err(text)?.into();
+        let words: String = env.get_string(&words).map_err(text)?.into();
         let (owner, models) = unsafe { models(handle)? };
-        let inner = Session::new(models, &lang, Options::default())?;
+        let mut inner = Session::new(models, &lang, Options::default())?;
+        inner.set_context_phrases(&phrases(&words), WORDS_SCORE);
         Ok(boxed::<Live>(Owned { inner, _models: owner }))
     })
 }
@@ -180,11 +192,14 @@ pub extern "system" fn Java_com_aitranscriber_app_engine_NativeAsr_fileNew(
     _: JClass,
     handle: jlong,
     lang: JString,
+    words: JString,
 ) -> jlong {
     guard(&mut env, 0, |env| {
         let lang: String = env.get_string(&lang).map_err(text)?.into();
+        let words: String = env.get_string(&words).map_err(text)?.into();
         let (owner, models) = unsafe { models(handle)? };
-        let inner = Transcription::new(models, &lang, DEFAULT_BEAM)?;
+        let mut inner = Transcription::new(models, &lang, DEFAULT_BEAM)?;
+        inner.set_context_phrases(&phrases(&words), WORDS_SCORE);
         Ok(boxed::<File>(Owned { inner, _models: owner }))
     })
 }

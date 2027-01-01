@@ -4,6 +4,8 @@ An Android app that turns speech into text on the phone itself, in English, Hind
 
 - **Live**: text appears as you speak.
 - **Recordings**: record in the app or import an audio or video file, and get a transcript with times.
+- **Corrections**: edit a transcript, and the words you correct join a personal dictionary that the app listens for from
+  then on. Words can also be added by hand. The speech models themselves do not change.
 - **Export**: save or share a transcript as a PDF or a text file.
 
 The app has no internet permission: audio and text stay on the phone. Recording and transcribing go on with the screen
@@ -49,7 +51,7 @@ cd native && cargo test                   # the bridge to the engine
 | --- | --- |
 | `app/src/main/java/.../engine` | Speech engine: one thread, one model loaded at a time |
 | `app/src/main/java/.../audio` | Microphone, file decoding, conversion to 16 kHz |
-| `app/src/main/java/.../data` | Recordings and transcripts on disk, export |
+| `app/src/main/java/.../data` | Recordings, transcripts and dictionary on disk, export |
 | `app/src/main/java/.../work` | Live text, recorder, transcription queue, background service |
 | `app/src/main/java/.../ui` | Screens |
 | `app/src/main/assets/models` | tinyasr's models, unpacked |

@@ -29,6 +29,7 @@ class TranscriptionQueue(
     private val engine: AsrEngine,
     scope: CoroutineScope,
     paused: Flow<Boolean>,
+    private val words: (Language) -> List<String> = { emptyList() },
 ) {
     private val state = MutableStateFlow<Progress?>(null)
     val progress: StateFlow<Progress?> = state
@@ -61,7 +62,7 @@ class TranscriptionQueue(
                 }
                 if (resuming) report()
                 engine.file(
-                    recording.language, decoder, from,
+                    recording.language, words(recording.language), decoder, from,
                     onWords = { words ->
                         val segments = words.toSegments()
                         log.append(if (resuming) segments.mapIndexed { i, s -> if (i == 0) s.copy(newParagraph = true) else s } else segments)

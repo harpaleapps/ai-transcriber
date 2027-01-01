@@ -14,12 +14,12 @@ internal object NativeAsr {
     @JvmStatic external fun load(asr: ByteBuffer, vad: ByteBuffer, paragraphs: ByteBuffer): Long
     @JvmStatic external fun free(models: Long)
 
-    @JvmStatic external fun liveNew(models: Long, lang: String): Long
+    @JvmStatic external fun liveNew(models: Long, lang: String, words: String): Long
     @JvmStatic external fun livePush(live: Long, pcm: FloatArray, n: Int): String
     @JvmStatic external fun liveFinish(live: Long): String
     @JvmStatic external fun liveFree(live: Long)
 
-    @JvmStatic external fun fileNew(models: Long, lang: String): Long
+    @JvmStatic external fun fileNew(models: Long, lang: String, words: String): Long
     @JvmStatic external fun filePush(file: Long, pcm: FloatArray, n: Int)
     @JvmStatic external fun fileFinish(file: Long)
     @JvmStatic external fun fileNext(file: Long): String?

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -213,9 +214,16 @@ fun RecordingScreen(app: App, recording: Recording, onBack: () -> Unit, modifier
                 if (paragraphs.isEmpty() && recording.status == Status.DONE) item {
                     Text("No speech was found in this recording.", style = MaterialTheme.typography.bodyLarge)
                 }
-                items(paragraphs) {
-                    Text(clock(it.start), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    Text(it.text, style = TranscriptStyle)
+                itemsIndexed(paragraphs) { index, paragraph ->
+                    Text(clock(paragraph.start), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(paragraph.text, style = TranscriptStyle)
+                    // not while text is still being added
+                    if (recording.status != Status.QUEUED) EditButton(paragraph.text) { new ->
+                        app.scope.launch(Dispatchers.IO) {
+                            if (app.store.transcript(recording).edit(index, paragraph.text, new)) app.learn(recording.language, paragraph.text, new)
+                            else app.say("The text has changed. Try again.")
+                        }
+                    }
                 }
             }
         } }
@@ -234,6 +242,8 @@ fun RecordingScreen(app: App, recording: Recording, onBack: () -> Unit, modifier
         title = { Text("Transcribe again in") },
         text = {
             Column {
+                Text("This replaces the text, including your corrections. Words in your dictionary are used.")
+                Spacer(Modifier.height(8.dp))
                 for (language in Language.entries) {
                     val choose = {
                         chooseLanguage = false

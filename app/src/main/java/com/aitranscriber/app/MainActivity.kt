@@ -25,13 +25,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aitranscriber.app.ui.AppIcons
 import com.aitranscriber.app.ui.AppTheme
+import com.aitranscriber.app.ui.DictionaryScreen
 import com.aitranscriber.app.ui.LiveScreen
 import com.aitranscriber.app.ui.RecordingScreen
 import com.aitranscriber.app.ui.RecordingsScreen
 import com.aitranscriber.app.work.WorkService
+
+private enum class Tab(val label: String, val icon: ImageVector) {
+    LIVE("Live", AppIcons.Mic),
+    RECORDINGS("Recordings", AppIcons.Waveform),
+    DICTIONARY("Dictionary", AppIcons.Book),
+}
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as App
@@ -68,7 +76,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Content() {
-        var recordingsTab by rememberSaveable { mutableStateOf(false) }
+        var tab by rememberSaveable { mutableStateOf(Tab.LIVE) }
         var openId by rememberSaveable { mutableStateOf<String?>(null) }
         val recordings by app.store.recordings.collectAsStateWithLifecycle()
         val open = recordings.firstOrNull { it.id == openId }
@@ -80,13 +88,9 @@ class MainActivity : ComponentActivity() {
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
                 if (open == null) NavigationBar {
-                    NavigationBarItem(
-                        selected = !recordingsTab, onClick = { recordingsTab = false },
-                        icon = { Icon(AppIcons.Mic, null) }, label = { Text("Live") },
-                    )
-                    NavigationBarItem(
-                        selected = recordingsTab, onClick = { recordingsTab = true },
-                        icon = { Icon(AppIcons.Waveform, null) }, label = { Text("Recordings") },
+                    for (item in Tab.entries) NavigationBarItem(
+                        selected = item == tab, onClick = { tab = item },
+                        icon = { Icon(item.icon, null) }, label = { Text(item.label) },
                     )
                 }
             },
@@ -94,7 +98,8 @@ class MainActivity : ComponentActivity() {
             val modifier = Modifier.padding(padding)
             when {
                 open != null -> RecordingScreen(app, open, onBack = { openId = null }, modifier)
-                recordingsTab -> RecordingsScreen(app, ::withMicrophone, onOpen = { openId = it }, modifier)
+                tab == Tab.RECORDINGS -> RecordingsScreen(app, ::withMicrophone, onOpen = { openId = it }, modifier)
+                tab == Tab.DICTIONARY -> DictionaryScreen(app, modifier)
                 else -> LiveScreen(app, ::withMicrophone, modifier)
             }
         }

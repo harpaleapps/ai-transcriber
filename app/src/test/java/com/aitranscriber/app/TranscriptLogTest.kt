@@ -56,6 +56,26 @@ class TranscriptLogTest {
     }
 
     @Test
+    fun editsOneParagraph() {
+        val log = TranscriptLog(file)
+        log.append(
+            listOf(
+                Segment(0.0, 1.0, "One.", false), Segment(1.0, 2.0, "Two.", false),
+                Segment(5.0, 6.0, "Three.", true), Segment(6.0, 7.0, "Four.", false), Segment(9.0, 9.5, "Five.", true),
+            ),
+        )
+        assertEquals(true, log.edit(1, "Three. Four.", " Changed. "))
+        assertEquals("a stale edit is refused", false, log.edit(1, "Three. Four.", "Again."))
+        val expected = listOf(Paragraph(0.0, "One. Two."), Paragraph(5.0, "Changed."), Paragraph(9.0, "Five."))
+        assertEquals(expected, log.paragraphs.value)
+        assertEquals(expected, TranscriptLog(file).paragraphs.value)
+        assertEquals(true, log.edit(0, "One. Two.", ""))
+        assertEquals(true, log.edit(1, "Five.", "5"))
+        assertEquals(listOf(Paragraph(5.0, "Changed."), Paragraph(9.0, "5")), TranscriptLog(file).paragraphs.value)
+        assertEquals(9.5, log.end, 0.0)
+    }
+
+    @Test
     fun readsEngineEvents() {
         val events = parseEvents(
             """[{"type":"commit","words":[{"text":"Hi.","start":0.10,"end":0.40,"join":false}]},

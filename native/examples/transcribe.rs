@@ -1,6 +1,7 @@
 //! Desktop check of the engine: `cargo run --release --example transcribe -- <model.tzf> <lang> <live|file> <file.wav>...`
 //! WAV files must be 16 kHz mono 16-bit. Prints the text and the speed. Live mode re-decodes
 //! as it goes and is only a few times faster than real time, so keep its files short.
+//! WORDS="one,two" favours those words, as the personal dictionary does; SCORE changes how strongly.
 
 use std::time::Instant;
 use tinyasr::{DEFAULT_BEAM, Event, Files, Models, Session, Transcription, Word};
@@ -23,6 +24,9 @@ fn main() {
     let mut models = Models::load(Files { asr: &read(&args[0]), vad: &read("silero_vad.onnx") }).unwrap();
     models.set_para(Some(&read("tinypar.tpar"))).unwrap();
     println!("languages: {:?}", models.langs());
+    let words = std::env::var("WORDS").unwrap_or_default();
+    let words: Vec<&str> = words.split(',').filter(|w| !w.is_empty()).collect();
+    let score: f32 = std::env::var("SCORE").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0);
     for path in &args[3..] {
         let wav = std::fs::read(path).unwrap();
         let data = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
@@ -33,6 +37,7 @@ fn main() {
             let t = Instant::now();
             let (mut live, mut partials) = (Vec::new(), 0);
             let mut session = Session::new(&models, &args[1], Default::default()).unwrap();
+            session.set_context_phrases(&words, score);
             let mut take = |events: Vec<Event>| {
                 for e in events {
                     match e {
@@ -53,6 +58,7 @@ fn main() {
         }
         let t = Instant::now();
         let mut file = Transcription::new(&models, &args[1], DEFAULT_BEAM).unwrap();
+        file.set_context_phrases(&words, score);
         file.push(&pcm);
         file.finish();
         let words: Vec<Word> = file.by_ref().flatten().collect();

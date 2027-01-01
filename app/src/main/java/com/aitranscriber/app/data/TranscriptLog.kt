@@ -84,6 +84,21 @@ class TranscriptLog(private val file: File) {
         state.value = shown.toList()
     }
 
+    /**
+     * Gives paragraph [index] the text [new]; blank deletes it. False, and nothing changed, if the paragraph does not
+     * read [old] any more.
+     */
+    @Synchronized
+    fun edit(index: Int, old: String, new: String): Boolean {
+        if (shown.getOrNull(index)?.text != old) return false
+        val starts = segments.indices.filter { it == 0 || segments[it].newParagraph }
+        val from = starts[index]
+        val to = starts.getOrElse(index + 1) { segments.size }
+        val edited = Segment(segments[from].start, segments[to - 1].end, new.trim(), segments[from].newParagraph)
+        replaceFrom(from, listOf(edited).filter { it.text.isNotEmpty() } + segments.subList(to, segments.size).toList())
+        return true
+    }
+
     fun clear() = replaceFrom(0, emptyList())
 
     private fun show(segment: Segment) {

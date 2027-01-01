@@ -24,14 +24,18 @@ class AsrEngine(private val context: Context) {
     private var modelFile: String? = null
     private var models = 0L
 
-    /** Recognizes [audio] as it arrives, until the channel closes. [onEvents] also gets the seconds heard so far. */
+    /**
+     * Recognizes [audio] as it arrives, until the channel closes, favouring [words]. [onEvents] also gets the seconds
+     * heard so far.
+     */
     suspend fun live(
         language: Language,
+        words: List<String>,
         audio: ReceiveChannel<FloatArray>,
         onReady: () -> Unit,
         onEvents: (List<LiveEvent>, Double) -> Unit,
     ) = exclusive(language) { models ->
-        val session = NativeAsr.liveNew(models, language.code)
+        val session = NativeAsr.liveNew(models, language.code, words.joinToString("\n"))
         try {
             onReady()
             var samples = 0L
@@ -46,22 +50,23 @@ class AsrEngine(private val context: Context) {
     }
 
     /**
-     * Recognizes a recording from [from] seconds on. Audio is decoded and dropped as it goes, so memory use does not
+     * Recognizes a recording from [from] seconds on, favouring [words]. Audio is decoded and dropped as it goes, so memory use does not
      * depend on the length. Word times count from the start of the recording. Returns the recording's length in seconds.
      */
     suspend fun file(
         language: Language,
+        words: List<String>,
         decoder: AudioFileDecoder,
         from: Double,
         onWords: (List<Word>) -> Unit,
         onPosition: (Double) -> Unit,
     ): Double = exclusive(language) { models ->
-        val file = NativeAsr.fileNew(models, language.code)
+        val file = NativeAsr.fileNew(models, language.code, words.joinToString("\n"))
         suspend fun drain() {
             while (true) {
                 coroutineContext.ensureActive()
-                val words = parseWords(NativeAsr.fileNext(file) ?: break)
-                onWords(words.map { it.copy(start = it.start + from, end = it.end + from) })
+                val recognized = parseWords(NativeAsr.fileNext(file) ?: break)
+                onWords(recognized.map { it.copy(start = it.start + from, end = it.end + from) })
                 onPosition(from + NativeAsr.filePosition(file))
             }
         }
